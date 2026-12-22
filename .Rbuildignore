@@ -6,6 +6,7 @@
 ^appveyor\.yml$
 ^paper.md$
 ^paper.bib$
+^paper_cmaq$
 ^lights_wrf.png$
 ^codecov\.yml$
 ^CODE_OF_CONDUCT.md$

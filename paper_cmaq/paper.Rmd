@@ -1,0 +1,107 @@
+---
+title: 'eixport: CMAQ I/O API emission export and reproducible speciation in R'
+tags:
+  - R
+  - air quality modeling
+  - emissions
+  - CMAQ
+  - IOAPI
+  - atmospheric chemistry
+authors:
+  - name: Sergio Ibarra-Espinosa
+    orcid: 0000-0002-3162-1905
+    affiliation: "1, 2"
+  - name: Daniel Schuch
+    orcid: 0000-0001-5977-4519
+    affiliation: 3
+  - name: Edmilson Dias de Freitas
+    orcid: 0000-0001-8783-2747
+    affiliation: 3
+affiliations:
+  - name: Cooperative Institute for Satellite Earth System Studies (CISESS), Earth System Science Interdisciplinary Center (ESSIC), University of Maryland, College Park, MD, United States
+    index: 1
+  - name: National Oceanic and Atmospheric Administration (NOAA) Air Resources Laboratory (ARL), College Park, MD, United States
+    index: 2
+  - name: Departamento de Ciências Atmosféricas, Universidade de São Paulo, São Paulo, Brazil
+    index: 3
+citation_author: Ibarra-Espinosa et al.
+date: 22 December 2026
+year: 2026
+bibliography: paper.bib
+output: rticles::joss_article
+csl: apa.csl
+journal: JOSS
+---
+
+# Summary
+
+Air quality models estimate how gases and airborne particles move, react, and affect people and ecosystems. To run such a simulation, researchers must translate pollutant inventories (annual or monthly totals by vehicle fleet, factory, or road segment) into the exact gridded file layouts, units, time stamps, and chemical species names expected by each modeling system.
+
+`eixport` is an R package [@rcoreteam] that performs this translation step. Its first release [@ibarraespinosa2018eixport] exported emissions to WRF-Chem, BRAMS-SPM, MUNICH, and R-LINE. This follow-up note describes new support for the Community Multiscale Air Quality (CMAQ) modeling system [@appel2021cmaq; @usepa2022cmaq54], writing Models-3 I/O API gridded NetCDF files directly from R with explicit, reproducible chemical speciation tables. Researchers working in R with bottom-up inventories such as `vein` [@ibarraespinosa2018vein] or top-down inventories such as `EmissV` [@schuch2018emissv] can now target CMAQ alongside WRF-Chem from the same spatial workflow, without installing or configuring a separate Fortran emissions processor.
+
+# Statement of need
+
+Atmospheric chemistry studies often compare offline chemical transport models such as CMAQ against online coupled models such as WRF-Chem, or move existing regional inventories onto CMAQ domains configured by the Meteorology-Chemistry Interface Processor (MCIP). Until now, `eixport` could build WRF-Chem input files (`wrfchemi`) in R using `sf` [@pebesma2018sf] and `ncdf4` [@pierce2024ncdf4], whereas generating CMAQ-ready emissions required leaving R for external processors or writing fragile, one-off NetCDF scripts.
+
+Small format mismatches silently break CMAQ runs or corrupt mass budgets. Models-3 I/O API files [@coats2020ioapi] require NetCDF-3 classic format (for standard I/O API builds), fixed-width 16-character metadata strings (`GDNAM`, `VAR-LIST`, `long_name`, `units`), an unlimited `TSTEP` dimension indexed by a `TFLAG(TSTEP, VAR, DATE-TIME)` integer array, typed global projection attributes, `moles/s` for gases, and `g/s` for aerosols. Moreover, emitted variable names expected by CMAQ v5.4 Detailed Emissions Scaling, Isolation, and Diagnostics (DESID) [@murphy2021desid] differ from common inventory labels: under `cb6r5_ae7_aq`, for example, DESID expects `BENZ` and `CH4` rather than `BENZENE` and `ECH4`, and separates fine primary organic carbon (`POC`), non-carbon organic matter (`PNCOM`), elemental carbon (`PEC`), unspeciated fine PM (`PMOTHR`), and coarse PM (`PMC`).
+
+Chemical speciation poses a second reproducibility problem. Splitting bulk volatile organic compounds (VOC) or fine particulate matter ($\mathrm{PM}_{2.5}$) into mechanism surrogates using hardcoded internal lookup tables makes it hard to audit assumptions across regions with distinct fuel mixes, such as Brazil's high ethanol share [@ibarraespinosa2026century]. Air quality modelers need an R-native writer that enforces I/O API metadata conventions while accepting speciation weights as plain CSV files or named numeric vectors stored alongside their analysis scripts.
+
+# State of the field
+
+Regional emission preprocessors already exist outside R. SMOKE (Sparse Matrix Operator Kernel Emissions) is the reference processor for U.S. EPA CMAQ applications and handles complex point, mobile, and area source hierarchies, though it requires compiling Fortran utilities and managing extensive cross-reference tables tailored to North American inventories. HERMESv3 [@guevara2019hermes] provides a parallel Python framework that prepares emissions for multiple chemical transport models including CMAQ and WRF-Chem. PREP-CHEM-SRC [@freitas2011prep] compiles in Fortran and C to generate gridded fields primarily for WRF-Chem and BRAMS.
+
+Within R, `vein` [@ibarraespinosa2018vein] and `EmissV` [@schuch2018emissv] calculate emissions and allocate them onto spatial grids, while `eixport` focuses strictly on the export layer. Extending `eixport` avoids asking R users to adopt SMOKE or HERMESv3 when they already maintain inventories in `sf` objects and want to write CMAQ I/O API files from the same script that exports WRF-Chem inputs. Contributing these functions to `eixport` preserves a single export API, matching the conventions of `wrf_create()`, `wrf_put()`, and `to_wrf()`.
+
+# Software design
+
+The CMAQ extension adds five exported functions in `R/cmaq_ioapi.R`, mirroring the existing WRF-Chem workflow while respecting I/O API 3.2 constraints:
+
+- `cmaq_species()` supplies the CMAQ v5.4 `cb6r5_ae7_aq` DESID emitted variable list (40 gases in `moles/s` and 19 aerosols in `g/s`), derived directly from `CMAQ_Control_DESID_cb6r5_ae7_aq.nml`. Users may also pass custom variable vectors and explicitly mark aerosol names so the writer remains mechanism-agnostic.
+- `cmaq_create()` parses an EPA `GRIDDESC` file (supporting lat-lon `GDTYP = 1` and Lambert conformal `GDTYP = 2` with `XCENT == P_GAM`, defaulting to the 6370000 m WRF/MCIP sphere), defines the six I/O API dimensions (`TSTEP`, `DATE-TIME`, `LAY`, `VAR`, `ROW`, `COL`), populates `TFLAG` in UTC across midnight and year rollovers, writes typed global attributes (`int`, `double`, `float`, and fixed-width text), and initializes a NetCDF-3 classic file to zero.
+- `cmaq_speciate()` splits bulk numeric arrays using either a CSV file path, a `data.frame`, or a named numeric vector. Tables can filter multiple bulk pollutants through a `source` column and optionally convert grams to moles via molecular weights (`mw`). By default, the function warns when mass split factors do not sum to 1 and can normalize factors on request.
+- `cmaq_put()` writes vectors (column-fastest, south to north), 2D matrices, or 3D/4D arrays using explicit `start` and `count` slices required to extend `ncdf4`'s unlimited `TSTEP` dimension. Optional arguments apply temporal profiles, accumulate across sectors (`add = TRUE`), or zero out missing and negative values (`check = TRUE`).
+- `to_cmaq()` composes `sf` grid extraction (sorting by `col` and `row` when present), speciation, unit conversion (`k`), temporal expansion, and writing into a single call.
+
+Paired with a companion update in `vein::make_grid()` that parses the same `GRIDDESC` format into an `sf` polygon grid, a user can move from road-network emissions directly into CMAQ without converting projections by hand. In designing `cmaq_speciate()`, we deliberately declined to embed default region-specific VOC or $\mathrm{PM}_{2.5}$ split factors inside the package; forcing callers to pass an explicit CSV file or vector keeps speciation choices transparent and version-controlled.
+
+```r
+library(eixport)
+
+cmaq_create(
+  griddesc = "GRIDDESC",
+  file = "cmaq_emis_SE_3km_20250701_cb6r5_ae7.nc",
+  grid_name = "SE_3km",
+  sdate = "2025-07-01",
+  nsteps = 24L,
+  variables = "cb6r5_ae7"
+)
+
+to_cmaq(
+  x = emissions_sf,
+  file = "cmaq_emis_SE_3km_20250701_cb6r5_ae7.nc",
+  split = "splits_cb6r5_ae7_template.csv",
+  source = "VOC",
+  profile = profile_24,
+  k = 1 / 3600,
+  add = TRUE
+)
+```
+
+# Research impact statement
+
+`eixport` has supported regional air quality modeling in R since 2018 [@ibarraespinosa2018eixport], and the `atmoschem` toolchain (`vein`, `EmissV`, `eixport`) is actively used for urban and national vehicular inventories in South America and beyond [@ibarraespinosa2026century]. The new CMAQ I/O API module is tested with 42 automated `testthat` assertions covering NetCDF-3 classic format, attribute types, `TFLAG` rollover across year boundaries, vector/CSV/`data.frame` speciation, molecular-weight conversion, `sf` index reordering, and mass conservation.
+
+As an end-to-end validation, the module generated 24-hour, 59-variable `cb6r5_ae7` emission files on a 442 $\times$ 298 (3 km) Southeast Brazil Lambert conformal domain from the July 2025 `musica_vein` inventory (186,351 road segments allocated with `vein::emis_grid(..., flux = FALSE)`). The resulting NetCDF-3 file passed inspection by the compiled Models-3 `ioapi-3.2` `m3hdr` utility with normal completion, and integrated domain totals matched the input inventory to a relative difference of $5.68 \times 10^{-12}$ for CO (1804.15 t d$^{-1}$) and $2.53 \times 10^{-11}$ for $\mathrm{PM}_{2.5}$ (37.12 t d$^{-1}$). \autoref{fig:cmaq_inputs} shows the gridded daily CO and $\mathrm{PM}_{2.5}$ totals together with the hourly domain-summed cycles for selected speciated variables read back directly from the generated I/O API file.
+
+![Gridded July 2025 vehicular emissions exported by `eixport` into a CMAQ v5.4 (`cb6r5_ae7`) I/O API file on the 442 $\times$ 298 (3 km) Southeast Brazil Lambert conformal domain: (a) daily CO (kmol/d), (b) daily primary $\mathrm{PM}_{2.5}$ summed across `PEC`, `POC`, `PNCOM`, `PSO4`, `PNO3`, and `PMOTHR` (kg/d), and (c) hourly domain totals for CO, PAR, NO, NO2 (mol/s), and $\mathrm{PM}_{2.5}$ (g/s).](cmaq_se3km_inputs.png){#fig:cmaq_inputs width="100%"}
+
+# AI usage disclosure
+
+Parts of the implementation in `R/cmaq_ioapi.R`, the accompanying unit tests and documentation, and the draft of this manuscript were prepared with the assistance of Gemini Helium (via OpenCode). All code, scientific details, and manuscript text were reviewed and verified against primary references and independent checks: 42 automated `testthat` assertions in `test-cmaq.R`, domain-wide mass and molar balance checks, NetCDF inspection with `ncdump` and the compiled `ioapi-3.2` `m3hdr` utility, and direct verification of `cb6r5_ae7` emitted species names against the U.S. EPA CMAQ v5.4 `CMAQ_Control_DESID_cb6r5_ae7_aq.nml` control file.
+
+# Acknowledgements
+
+The authors thank the U.S. EPA and the Community Modeling and Analysis System (CMAS) Center for maintaining CMAQ, and Carlie J. Coats, Jr. for maintaining Models-3 I/O API.
+
+# References
