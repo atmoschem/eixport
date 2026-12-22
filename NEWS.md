@@ -1,6 +1,14 @@
 NEWS
 ===========
 
+# eixport 1.0.0 (Release date: 22 Dec 2026)
+- Added CMAQ Models-3 I/O API 3.2 NetCDF-3 export: `cmaq_species()`, `cmaq_create()`, `cmaq_put()`, `cmaq_speciate()`, and `to_cmaq()`.
+- Default mechanism `cb6r5_ae7` matches CMAQ v5.4 `CMAQ_Control_DESID_cb6r5_ae7_aq.nml` emitted surrogates (40 gases in `moles/s`, 19 aerosols in `g/s`); custom variable vectors are also supported.
+- Added reproducible speciation input via CSV file path, `data.frame`, or named numeric vector (with optional `source` filtering and `mw` g-to-mol conversion).
+- Added unit tests in `tests/testthat/test-cmaq.R` (42 assertions).
+- Added CMAQ JOSS manuscript draft in `paper_cmaq/` (ignored by `.Rbuildignore`).
+- Updated `CONTRIBUTING.md` and `README.Rmd`.
+
 # eixport 0.5.3 (Release date: 14 Bpril 2022)
 - updated wrf_raster projections
 - added support to WRF Polar and Mercator grids in wrf_raster

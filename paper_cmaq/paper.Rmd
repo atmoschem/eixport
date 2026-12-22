@@ -10,7 +10,7 @@ tags:
 authors:
   - name: Sergio Ibarra-Espinosa
     orcid: 0000-0002-3162-1905
-    affiliation: "1, 2"
+    affiliation: "1, 2, 3"
   - name: Daniel Schuch
     orcid: 0000-0001-5977-4519
     affiliation: 3
