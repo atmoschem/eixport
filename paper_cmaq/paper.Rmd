@@ -94,7 +94,105 @@ to_cmaq(
 
 As an end-to-end validation, the module generated 24-hour, 59-variable `cb6r5_ae7` emission files on a 442 $\times$ 298 (3 km) Southeast Brazil Lambert conformal domain from the July 2025 `musica_vein` inventory (186,351 road segments allocated with `vein::emis_grid(..., flux = FALSE)`). The resulting NetCDF-3 file passed inspection by the compiled Models-3 `ioapi-3.2` `m3hdr` utility with normal completion, and integrated domain totals matched the input inventory to a relative difference of $5.68 \times 10^{-12}$ for CO (1804.15 t d$^{-1}$) and $2.53 \times 10^{-11}$ for $\mathrm{PM}_{2.5}$ (37.12 t d$^{-1}$). \autoref{fig:cmaq_inputs} shows the gridded daily CO and $\mathrm{PM}_{2.5}$ totals together with the hourly domain-summed cycles for selected speciated variables read back directly from the generated I/O API file.
 
-![Gridded July 2025 vehicular emissions exported by `eixport` into a CMAQ v5.4 (`cb6r5_ae7`) I/O API file on the 442 $\times$ 298 (3 km) Southeast Brazil Lambert conformal domain: (a) daily CO (kmol/d), (b) daily primary $\mathrm{PM}_{2.5}$ summed across `PEC`, `POC`, `PNCOM`, `PSO4`, `PNO3`, and `PMOTHR` (kg/d), and (c) hourly domain totals for CO, PAR, NO, NO2 (mol/s), and $\mathrm{PM}_{2.5}$ (g/s).](cmaq_se3km_inputs.png){#fig:cmaq_inputs width="100%"}
+```{r cmaq-inputs, echo=FALSE, message=FALSE, warning=FALSE, fig.width=11.5, fig.height=3.73, dpi=300, fig.cap="Gridded July 2025 vehicular emissions exported by `eixport` into a CMAQ v5.4 (`cb6r5_ae7`) I/O API file on the 442 $\\times$ 298 (3 km) Southeast Brazil Lambert conformal domain: (a) daily CO (kmol/d), (b) daily primary $\\mathrm{PM}_{2.5}$ summed across `PEC`, `POC`, `PNCOM`, `PSO4`, `PNO3`, and `PMOTHR` (kg/d), and (c) hourly domain totals for CO, PAR, NO, NO2 (mol/s), and $\\mathrm{PM}_{2.5}$ (g/s).\\label{fig:cmaq_inputs}"}
+nc_file <- "/home/sibarra/aq_2025/emis/cmaq_emis_SE_3km_20250701_cb6r5_ae7.nc"
+
+if (file.exists(nc_file) && requireNamespace("ncdf4", quietly = TRUE) &&
+    requireNamespace("cptcity", quietly = TRUE)) {
+  nc <- ncdf4::nc_open(nc_file)
+  co    <- ncdf4::ncvar_get(nc, "CO")
+  no    <- ncdf4::ncvar_get(nc, "NO")
+  no2   <- ncdf4::ncvar_get(nc, "NO2")
+  par_v <- ncdf4::ncvar_get(nc, "PAR")
+  pm25  <- ncdf4::ncvar_get(nc, "PEC") + ncdf4::ncvar_get(nc, "POC") +
+           ncdf4::ncvar_get(nc, "PNCOM") + ncdf4::ncvar_get(nc, "PSO4") +
+           ncdf4::ncvar_get(nc, "PNO3") + ncdf4::ncvar_get(nc, "PMOTHR")
+
+  xorig <- ncdf4::ncatt_get(nc, 0, "XORIG")$value / 1000
+  yorig <- ncdf4::ncatt_get(nc, 0, "YORIG")$value / 1000
+  xcell <- ncdf4::ncatt_get(nc, 0, "XCELL")$value / 1000
+  ycell <- ncdf4::ncatt_get(nc, 0, "YCELL")$value / 1000
+  ncol  <- ncdf4::ncatt_get(nc, 0, "NCOLS")$value
+  nrow  <- ncdf4::ncatt_get(nc, 0, "NROWS")$value
+  tf    <- ncdf4::ncvar_get(nc, "TFLAG")
+  ncdf4::nc_close(nc)
+
+  xs  <- xorig + (seq_len(ncol) - 0.5) * xcell
+  ys  <- yorig + (seq_len(nrow) - 0.5) * ycell
+  hrs <- as.integer(tf[2L, 1L, ]) / 10000
+
+  co_day_kmol <- apply(co, c(1, 2), sum) * 3600 / 1000
+  pm_day_kg   <- apply(pm25, c(1, 2), sum) * 3600 / 1000
+  h_co  <- apply(co, 3, sum)
+  h_par <- apply(par_v, 3, sum)
+  h_no  <- apply(no, 3, sum)
+  h_no2 <- apply(no2, 3, sum)
+  h_pm  <- apply(pm25, 3, sum)
+
+  pal <- cptcity::cpt(pal = "mpl_inferno", n = 100)
+  layout(matrix(c(1, 2, 3), nrow = 1), widths = c(1.22, 1.22, 0.96))
+
+  plot_map <- function(mat, main_title, unit_lbl, vmin, vmax) {
+    m <- log10(mat)
+    m[mat <= 0] <- NA
+    m[m < vmin] <- vmin
+    m[m > vmax] <- vmax
+    par(mar = c(3.9, 4.1, 2.7, 4.6), family = "sans")
+    plot(range(xs), range(ys), type = "n", asp = 1,
+         xlab = "LCC Easting (km)", ylab = "LCC Northing (km)",
+         main = main_title, cex.main = 1.08, cex.lab = 0.98, cex.axis = 0.88)
+    rect(par("usr")[1], par("usr")[3], par("usr")[2], par("usr")[4],
+         col = "#f4f4f6", border = NA)
+    image(xs, ys, m, col = pal, zlim = c(vmin, vmax), add = TRUE)
+    box()
+    usr <- par("usr")
+    xr <- usr[2] - usr[1]
+    yr <- usr[4] - usr[3]
+    cb_x1 <- usr[2] + 0.03 * xr
+    cb_x2 <- usr[2] + 0.075 * xr
+    ys_cb <- seq(usr[3], usr[4], length.out = length(pal) + 1)
+    old_xpd <- par(xpd = TRUE)
+    for (i in seq_along(pal)) {
+      rect(cb_x1, ys_cb[i], cb_x2, ys_cb[i + 1], col = pal[i], border = NA)
+    }
+    rect(cb_x1, usr[3], cb_x2, usr[4], border = "black", lwd = 0.7)
+    ticks <- seq(ceiling(vmin), floor(vmax), by = 1)
+    ty <- usr[3] + (ticks - vmin) / (vmax - vmin) * yr
+    for (k in seq_along(ticks)) {
+      segments(cb_x2, ty[k], cb_x2 + 0.015 * xr, ty[k], lwd = 0.7)
+      lbl <- if (ticks[k] == 0) "1" else if (ticks[k] == 1) "10" else bquote(10^.(ticks[k]))
+      text(cb_x2 + 0.025 * xr, ty[k], labels = lbl, adj = c(0, 0.5), cex = 0.82)
+    }
+    text(cb_x1 + (cb_x2 - cb_x1) / 2, usr[4] + 0.045 * yr,
+         labels = unit_lbl, cex = 0.8)
+    par(xpd = old_xpd)
+  }
+
+  plot_map(co_day_kmol, "(a) Daily CO (SE_3km, Jul 2025)", "kmol/d", -2, 2)
+  plot_map(pm_day_kg, expression("(b) Daily PM"[2.5]*" (SE_3km, Jul 2025)"), "kg/d", -2, 1.6)
+
+  par(mar = c(3.9, 4.3, 2.7, 1.4), family = "sans")
+  cols <- c("#2d0a5e", "#b63679", "#e66101", "#1b7837", "#2166ac")
+  plot(hrs, h_co, type = "n", log = "y",
+       xlim = c(0, 23), xaxp = c(0, 20, 5), ylim = c(4, 5000),
+       xlab = "Hour (UTC)", ylab = "Domain total (mol/s; PM2.5 in g/s)",
+       main = "(c) Hourly speciated totals",
+       cex.main = 1.08, cex.lab = 0.96, cex.axis = 0.88)
+  grid(col = "gray88", lty = 1)
+  lines(hrs, h_co,  lwd = 2.2, col = cols[1])
+  lines(hrs, h_pm,  lwd = 2.0, lty = 2, col = cols[3])
+  lines(hrs, h_par, lwd = 2.0, col = cols[2])
+  lines(hrs, h_no,  lwd = 2.0, col = cols[4])
+  lines(hrs, h_no2, lwd = 2.0, col = cols[5])
+  legend("bottom", ncol = 3,
+         legend = c("CO", "PAR", "NO", "NO2", expression("PM"[2.5])),
+         col = c(cols[1], cols[2], cols[4], cols[5], cols[3]),
+         lwd = 2.0, lty = c(1, 1, 1, 1, 2), bty = "n", cex = 0.80)
+  box()
+} else if (file.exists("figure/cmaq-inputs-1.png")) {
+  knitr::include_graphics("figure/cmaq-inputs-1.png")
+}
+```
 
 # AI usage disclosure
 
